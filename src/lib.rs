@@ -4,6 +4,7 @@ pub mod chain_ledger;
 pub mod check;
 pub mod claudemd;
 pub mod error;
+pub mod headless;
 pub mod markdown;
 pub mod mcp;
 pub mod misses;

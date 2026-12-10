@@ -58,6 +58,16 @@ pub struct SkillMetadata {
     pub last_verified: Option<String>,
     #[serde(default)]
     pub domain_keywords: Vec<String>,
+    #[serde(default)]
+    pub factory: Option<FactoryMeta>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, Default)]
+pub struct FactoryMeta {
+    #[serde(default)]
+    pub routes: Vec<String>,
+    #[serde(default)]
+    pub evals: Vec<String>,
 }
 
 impl SkillFrontmatter {

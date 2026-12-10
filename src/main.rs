@@ -178,6 +178,34 @@ enum Command {
         top: usize,
     },
 
+    #[command(about = "Lint every skill tagged metadata.factory for a headless reader: router, no interactive-only step without an ask, mapped tools, references, evals")]
+    Headless {
+        #[arg(long)]
+        skills_dir: Vec<PathBuf>,
+        #[arg(long)]
+        tool_map: Option<PathBuf>,
+        #[arg(long, default_value_t = 1)]
+        min_tagged: usize,
+        #[arg(long)]
+        json: bool,
+    },
+
+    #[command(about = "Export the factory-tagged skill set (SKILL.md, references, index.json) to a directory; refuses when the headless lint is red")]
+    Export {
+        #[arg(long)]
+        skills_dir: Vec<PathBuf>,
+        #[arg(long)]
+        tool_map: Option<PathBuf>,
+        #[arg(long)]
+        map_dir: Vec<PathBuf>,
+        #[arg(long, default_value = "factory")]
+        set: String,
+        #[arg(long, default_value_t = 1)]
+        min_tagged: usize,
+        #[arg(long)]
+        out: PathBuf,
+    },
+
     /// Flag procedure kept in skill prose: shell fences past the glue allowance
     /// and long numbered step lists. Ratcheted: only new or grown debt fails.
     Procedure {
@@ -618,6 +646,14 @@ fn main() -> Result<()> {
             write_baseline.as_deref(),
             top,
         ),
+
+        Command::Headless { skills_dir, tool_map, min_tagged, json } => {
+            run_headless(&skills_dir, tool_map.as_deref(), min_tagged, json)
+        }
+
+        Command::Export { skills_dir, tool_map, map_dir, set, min_tagged, out } => {
+            run_export(&skills_dir, tool_map.as_deref(), &map_dir, &set, min_tagged, &out)
+        }
 
         Command::Procedure { skills_dir, max_shell_lines, max_steps, baseline, write_baseline } => run_procedure(
             &skills_dir,
@@ -1261,6 +1297,76 @@ fn print_body_cap(report: &skill_lint::budget::BudgetReport, cap: usize) {
     for e in &over {
         println!("  {:7} bytes  {}  (+{})", e.body_bytes, e.name, e.body_bytes - cap);
     }
+}
+
+fn headless_report(
+    homes: &[PathBuf],
+    tool_map: Option<&std::path::Path>,
+    min_tagged: usize,
+) -> Result<(skill_lint::headless::ToolMap, skill_lint::headless::HeadlessReport)> {
+    let tools = match tool_map {
+        Some(path) => skill_lint::headless::ToolMap::load(path)?,
+        None => skill_lint::headless::ToolMap::default(),
+    };
+    let report = skill_lint::headless::lint(homes, &tools, min_tagged).context("scanning skills")?;
+    Ok((tools, report))
+}
+
+fn print_headless(report: &skill_lint::headless::HeadlessReport) {
+    println!(
+        "scanned {} skill(s) in {} home(s): {} tagged factory ({}), {} finding(s)",
+        report.scanned,
+        report.homes.len(),
+        report.tagged.len(),
+        report.tagged.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "),
+        report.findings.len()
+    );
+    for f in &report.findings {
+        eprintln!("  - {} line {} [{}] {}", f.skill, f.line, f.rule, f.detail);
+    }
+    for e in &report.errors {
+        eprintln!("  - {e}");
+    }
+}
+
+fn run_headless(homes: &[PathBuf], tool_map: Option<&std::path::Path>, min_tagged: usize, json: bool) -> Result<()> {
+    let (_, report) = headless_report(homes, tool_map, min_tagged)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "scanned": report.scanned,
+                "tagged": report.tagged.iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
+                "findings": report.findings,
+                "errors": report.errors,
+            })
+        );
+    } else {
+        print_headless(&report);
+    }
+    if !report.is_ok() {
+        process::exit(1);
+    }
+    Ok(())
+}
+
+fn run_export(
+    homes: &[PathBuf],
+    tool_map: Option<&std::path::Path>,
+    map_dirs: &[PathBuf],
+    set: &str,
+    min_tagged: usize,
+    out: &std::path::Path,
+) -> Result<()> {
+    let (tools, report) = headless_report(homes, tool_map, min_tagged)?;
+    print_headless(&report);
+    if !report.is_ok() {
+        process::exit(1);
+    }
+    let map = if map_dirs.is_empty() { None } else { Some(skill_lint::headless::load_map_dirs(map_dirs)?) };
+    let index = skill_lint::headless::export(&report, &tools, map.as_ref(), set, out)?;
+    println!("exported {} skill(s) to {}", index.skills.len(), out.display());
+    Ok(())
 }
 
 fn run_procedure(
