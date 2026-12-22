@@ -1232,3 +1232,48 @@ fn chain_ledger_records_every_discovered_session_then_gates_growth_and_banks_shr
         .success()
         .stdout(predicate::str::contains("orphan"));
 }
+
+fn procedure_run(home: &std::path::Path, extra: &[&str]) -> assert_cmd::assert::Assert {
+    let mut args = vec!["procedure", "--skills-dir", home.to_str().unwrap(), "--soft-body-bytes", "200"];
+    args.extend_from_slice(extra);
+    Command::cargo_bin("skill-lint").unwrap().args(&args).assert()
+}
+
+#[test]
+fn procedure_soft_body_line_fails_growth_and_banks_shrinks() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("skills");
+    valid_skill(&home, "near-cap");
+    let skill = home.join("near-cap/SKILL.md");
+    let head = fs::read_to_string(&skill).unwrap();
+    let pad = |n: usize| format!("{head}{}", "x".repeat(n - head.len()));
+    let baseline = tmp.path().join("skill-procedure.baseline");
+    let baseline_s = baseline.display().to_string();
+    fs::write(&baseline, "body: near-cap 250\n").unwrap();
+
+    fs::write(&skill, pad(250)).unwrap();
+    procedure_run(&home, &["--baseline", &baseline_s]).success();
+
+    fs::write(&skill, pad(251)).unwrap();
+    procedure_run(&home, &["--baseline", &baseline_s])
+        .failure()
+        .stderr(predicate::str::contains("near-cap: bytes of SKILL.md (soft line 200) grew 250 -> 251"));
+
+    valid_skill(&home, "fresh");
+    fs::write(home.join("fresh/SKILL.md"), pad(201)).unwrap();
+    fs::write(&skill, pad(240)).unwrap();
+    procedure_run(&home, &["--baseline", &baseline_s])
+        .failure()
+        .stderr(predicate::str::contains("fresh: 201 bytes of SKILL.md (soft line 200), not in the baseline"));
+
+    procedure_run(&home, &["--baseline", &baseline_s, "--tighten", &baseline_s]).success();
+    let banked = fs::read_to_string(&baseline).unwrap();
+    assert!(banked.contains("body: near-cap 240\n"), "{banked}");
+    assert!(!banked.contains("fresh"), "{banked}");
+
+    Command::cargo_bin("skill-lint")
+        .unwrap()
+        .args(["procedure", "--skills-dir", home.to_str().unwrap(), "--baseline", &baseline_s])
+        .assert()
+        .success();
+}

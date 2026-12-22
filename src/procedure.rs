@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::markdown::{Fences, LineKind};
-use crate::ratchet::{Ratchet, Verdict, parse_lines};
+use crate::ratchet::{BankMode, Ratchet, Verdict, parse_lines};
 
 pub const DEFAULT_MAX_SHELL_LINES: usize = 3;
 pub const DEFAULT_MAX_STEPS: usize = 7;
@@ -11,15 +11,19 @@ pub const DEFAULT_MAX_STEPS: usize = 7;
 const SHELL_TAGS: &[&str] = &["bash", "sh", "shell", "zsh", "console", "fish", "nu", "frostmourne"];
 const KIND_SHELL: &str = "shell";
 const KIND_STEPS: &str = "steps";
+const KIND_BODY: &str = "body";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcedureConfig {
     pub max_shell_lines: usize,
     pub max_steps: usize,
+    pub soft_body_bytes: Option<usize>,
 }
 
 impl Default for ProcedureConfig {
-    fn default() -> Self { Self { max_shell_lines: DEFAULT_MAX_SHELL_LINES, max_steps: DEFAULT_MAX_STEPS } }
+    fn default() -> Self {
+        Self { max_shell_lines: DEFAULT_MAX_SHELL_LINES, max_steps: DEFAULT_MAX_STEPS, soft_body_bytes: None }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,9 +38,18 @@ pub struct SkillScan {
     pub path: PathBuf,
     pub shell_blocks: Vec<ShellBlock>,
     pub longest_steps: usize,
+    pub body_bytes: usize,
 }
 
 impl SkillScan {
+    #[must_use]
+    pub fn body_over(&self, config: &ProcedureConfig) -> usize {
+        match config.soft_body_bytes {
+            Some(line) if self.body_bytes > line => self.body_bytes,
+            _ => 0,
+        }
+    }
+
     #[must_use]
     pub fn shell_over(&self, config: &ProcedureConfig) -> usize {
         self.shell_blocks.iter().filter(|b| b.lines > config.max_shell_lines).map(|b| b.lines).sum()
@@ -52,6 +65,7 @@ impl SkillScan {
 pub struct Baseline {
     shell: Ratchet,
     steps: Ratchet,
+    body: Ratchet,
 }
 
 impl Baseline {
@@ -68,18 +82,26 @@ impl Baseline {
             match kind.as_str() {
                 KIND_SHELL => out.shell.insert(key, size),
                 KIND_STEPS => out.steps.insert(key, size),
+                KIND_BODY => out.body.insert(key, size),
                 _ => {}
             }
         }
         out
     }
 
+    fn header(config: &ProcedureConfig) -> String {
+        let body = config
+            .soft_body_bytes
+            .map_or_else(|| "SKILL.md body line off".to_owned(), |line| format!("SKILL.md bodies over {line} bytes"));
+        format!(
+            "# skill-lint procedure baseline: known debt, may only shrink\n# shell over {} lines per fence, numbered runs over {} steps, {body}\n",
+            config.max_shell_lines, config.max_steps
+        )
+    }
+
     #[must_use]
     pub fn render(scans: &[SkillScan], config: &ProcedureConfig) -> String {
-        let mut text = format!(
-            "# skill-lint procedure baseline: known debt, may only shrink\n# shell over {} lines per fence, numbered runs over {} steps\n",
-            config.max_shell_lines, config.max_steps
-        );
+        let mut text = Self::header(config);
         for scan in scans {
             let shell = scan.shell_over(config);
             if shell > 0 {
@@ -89,7 +111,23 @@ impl Baseline {
             if steps > 0 {
                 let _ = writeln!(text, "{KIND_STEPS}: {} {steps}", scan.name);
             }
+            let body = scan.body_over(config);
+            if body > 0 {
+                let _ = writeln!(text, "{KIND_BODY}: {} {body}", scan.name);
+            }
         }
+        text
+    }
+
+    #[must_use]
+    pub fn tighten(&self, scans: &[SkillScan], config: &ProcedureConfig) -> String {
+        let measure = |f: fn(&SkillScan, &ProcedureConfig) -> usize| {
+            scans.iter().map(move |s| (s.name.clone(), f(s, config))).filter(|(_, n)| *n > 0)
+        };
+        let mut text = Self::header(config);
+        text.push_str(&self.shell.bank(measure(SkillScan::shell_over), BankMode::Shrink).render(KIND_SHELL));
+        text.push_str(&self.steps.bank(measure(SkillScan::steps_over), BankMode::Shrink).render(KIND_STEPS));
+        text.push_str(&self.body.bank(measure(SkillScan::body_over), BankMode::Shrink).render(KIND_BODY));
         text
     }
 }
@@ -180,7 +218,8 @@ pub fn scan_homes(homes: &[PathBuf]) -> anyhow::Result<(Vec<String>, Vec<SkillSc
                 .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
             let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let (shell_blocks, longest_steps) = scan_text(&content);
-            by_name.insert(name.clone(), SkillScan { name, path, shell_blocks, longest_steps });
+            let body_bytes = content.len();
+            by_name.insert(name.clone(), SkillScan { name, path, shell_blocks, longest_steps, body_bytes });
         }
     }
     Ok((scanned, by_name.into_values().collect()))
@@ -222,6 +261,16 @@ pub fn lint(homes: &[PathBuf], config: &ProcedureConfig, known: &Baseline) -> an
             scan.steps_over(config),
             "the procedure belongs in a typed program the skill invokes",
         );
+        if let Some(line) = config.soft_body_bytes {
+            judge(
+                &mut errors,
+                &known.body,
+                &format!("bytes of SKILL.md (soft line {line})"),
+                &scan.name,
+                scan.body_over(config),
+                "move detail into references/ with a pointer saying when to read it",
+            );
+        }
     }
     Ok(ProcedureReport { homes, scans, errors })
 }
@@ -254,7 +303,7 @@ mod tests {
 
     #[test]
     fn baseline_holds_shrinks_and_fails_on_growth_or_new_debt() {
-        let config = ProcedureConfig { max_shell_lines: 1, max_steps: 2 };
+        let config = ProcedureConfig { max_shell_lines: 1, max_steps: 2, soft_body_bytes: None };
         let known = Baseline::parse("shell: a 4\nsteps: a 3\n");
         let mut errors = Vec::new();
         judge(&mut errors, &known.shell, "shell", "a", 4, "");
@@ -268,6 +317,7 @@ mod tests {
             path: PathBuf::new(),
             shell_blocks: vec![ShellBlock { line: 1, lines: 1 }, ShellBlock { line: 5, lines: 4 }],
             longest_steps: 3,
+            body_bytes: 0,
         };
         assert_eq!(Baseline::render(&[scan], &config).lines().filter(|l| !l.starts_with('#')).count(), 2);
     }
@@ -277,5 +327,45 @@ mod tests {
         let home = tempfile::TempDir::new().unwrap();
         let r = lint(&[home.path().to_path_buf()], &ProcedureConfig::default(), &Baseline::default()).unwrap();
         assert!(!r.is_ok());
+    }
+
+    fn home_with(skills: &[(&str, usize)]) -> tempfile::TempDir {
+        let home = tempfile::TempDir::new().unwrap();
+        for (name, bytes) in skills {
+            let dir = home.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let head = format!("---\nname: {name}\n---\n");
+            std::fs::write(dir.join("SKILL.md"), format!("{head}{}", "x".repeat(bytes - head.len()))).unwrap();
+        }
+        home
+    }
+
+    fn soft(line: usize) -> ProcedureConfig { ProcedureConfig { soft_body_bytes: Some(line), ..ProcedureConfig::default() } }
+
+    #[test]
+    fn a_body_over_the_soft_line_holds_only_at_or_under_its_row() {
+        let known = Baseline::parse("body: held 120\nbody: grown 110\n");
+        let home = home_with(&[("held", 120), ("grown", 111), ("fresh", 101), ("small", 100)]);
+        let r = lint(&[home.path().to_path_buf()], &soft(100), &known).unwrap();
+        assert_eq!(r.errors.len(), 2, "{:?}", r.errors);
+        assert!(r.errors.iter().any(|e| e.starts_with("grown:") && e.contains("110 -> 111")));
+        assert!(r.errors.iter().any(|e| e.starts_with("fresh:") && e.contains("not in the baseline")));
+    }
+
+    #[test]
+    fn the_soft_line_configured_off_judges_no_body() {
+        let home = home_with(&[("big", 50_000)]);
+        let r = lint(&[home.path().to_path_buf()], &ProcedureConfig::default(), &Baseline::default()).unwrap();
+        assert!(r.is_ok(), "{:?}", r.errors);
+    }
+
+    #[test]
+    fn tighten_banks_shrinks_and_never_records_new_or_grown_debt() {
+        let known = Baseline::parse("body: shrank 150\nbody: grown 110\nbody: cleared 130\nsteps: s 9\n");
+        let home = home_with(&[("shrank", 140), ("grown", 115), ("cleared", 90), ("fresh", 200)]);
+        let (_, scans) = scan_homes(&[home.path().to_path_buf()]).unwrap();
+        let text = known.tighten(&scans, &soft(100));
+        let rows: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(rows, ["body: grown 110", "body: shrank 140"]);
     }
 }

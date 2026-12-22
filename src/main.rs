@@ -218,11 +218,22 @@ enum Command {
         #[arg(long, default_value_t = skill_lint::procedure::DEFAULT_MAX_STEPS)]
         max_steps: usize,
 
+        /// Soft line on a whole `SKILL.md` in bytes: a body past it holds only
+        /// at or under its baseline row; a new or grown one fails. Off when absent.
+        #[arg(long)]
+        soft_body_bytes: Option<usize>,
+
         #[arg(long)]
         baseline: Option<PathBuf>,
 
-        #[arg(long)]
+        /// Re-render every row, new debt included; a raise, so review the diff.
+        #[arg(long, conflicts_with = "tighten")]
         write_baseline: Option<PathBuf>,
+
+        /// Bank shrinks of `--baseline` into this path: rows only go down or
+        /// drop, and new or grown debt is never recorded.
+        #[arg(long, requires = "baseline")]
+        tighten: Option<PathBuf>,
     },
 
     /// Lint GitHub Actions workflows for inline shell — the no-shell seal.
@@ -655,11 +666,12 @@ fn main() -> Result<()> {
             run_export(&skills_dir, tool_map.as_deref(), &map_dir, &set, min_tagged, &out)
         }
 
-        Command::Procedure { skills_dir, max_shell_lines, max_steps, baseline, write_baseline } => run_procedure(
+        Command::Procedure { skills_dir, max_shell_lines, max_steps, soft_body_bytes, baseline, write_baseline, tighten } => run_procedure(
             &skills_dir,
-            skill_lint::procedure::ProcedureConfig { max_shell_lines, max_steps },
+            skill_lint::procedure::ProcedureConfig { max_shell_lines, max_steps, soft_body_bytes },
             baseline.as_deref(),
             write_baseline.as_deref(),
+            tighten.as_deref(),
         ),
 
         Command::Workflows { files, max_run_lines, baseline, write_baseline, top } => {
@@ -1374,6 +1386,7 @@ fn run_procedure(
     config: skill_lint::procedure::ProcedureConfig,
     baseline: Option<&std::path::Path>,
     write_baseline: Option<&std::path::Path>,
+    tighten: Option<&std::path::Path>,
 ) -> Result<()> {
     use skill_lint::procedure::Baseline;
 
@@ -1391,11 +1404,22 @@ fn run_procedure(
         config.max_shell_lines,
         config.max_steps
     );
+    if let Some(line) = config.soft_body_bytes {
+        let body = report.scans.iter().filter(|s| s.body_over(&config) > 0).count();
+        println!("{body} SKILL.md bod(ies) over the {line}-byte soft line");
+    }
 
     if let Some(path) = write_baseline {
         let text = Baseline::render(&report.scans, &config);
         std::fs::write(path, &text).with_context(|| format!("writing baseline {}", path.display()))?;
         println!("wrote baseline {}", path.display());
+        return Ok(());
+    }
+
+    if let Some(path) = tighten {
+        let text = known.tighten(&report.scans, &config);
+        std::fs::write(path, &text).with_context(|| format!("writing baseline {}", path.display()))?;
+        println!("tightened baseline {}", path.display());
         return Ok(());
     }
 

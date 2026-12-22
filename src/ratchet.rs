@@ -1,1 +1,1 @@
-pub use joeira_ratchet::{Ratchet, Verdict, parse_lines};
+pub use joeira_ratchet::{BankMode, Ratchet, Verdict, parse_lines};
