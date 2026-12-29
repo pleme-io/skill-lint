@@ -198,6 +198,18 @@ enum Command {
         index_file: PathBuf,
     },
 
+    /// Refuse a Bash command that pipes a verification into a discarding
+    /// filter — the lie-verdict lock.
+    ///
+    /// A pipeline's exit code is the LAST stage's, so `nix flake check |
+    /// tail` reports the filter's 0 whatever the check said — and a
+    /// backgrounded task's notification wears that 0 as a verdict (two red
+    /// builds reported green on 2026-12-29). Runs as a PreToolUse hook on
+    /// `Bash`: reads the hook event on stdin, exits 2 with the reason to
+    /// block the call, 0 to allow. Fails open — unreadable input is allowed,
+    /// because a guard that wedges on garbage is worse than one that misses.
+    PipeGuard,
+
     #[command(about = "Lint every skill tagged metadata.factory for a headless reader: router, no interactive-only step without an ask, mapped tools, references, evals")]
     Headless {
         #[arg(long)]
@@ -686,6 +698,8 @@ fn main() -> Result<()> {
             run_docs_index(&docs_dir, &index_file)
         }
 
+        Command::PipeGuard => run_pipe_guard(),
+
         Command::Export { skills_dir, tool_map, map_dir, set, min_tagged, out } => {
             run_export(&skills_dir, tool_map.as_deref(), &map_dir, &set, min_tagged, &out)
         }
@@ -1078,6 +1092,32 @@ fn run_docs_index(docs_dir: &std::path::Path, index_file: &std::path::Path) -> R
         process::exit(1);
     }
 
+    Ok(())
+}
+
+/// The `pipe-guard` subcommand: the PreToolUse hook body.
+///
+/// Reads one hook event on stdin; exit 2 blocks the Bash call with the
+/// reason on stderr, exit 0 allows it. Fails open on any unreadable input.
+fn run_pipe_guard() -> Result<()> {
+    use std::io::Read;
+    let mut input = Vec::new();
+    if std::io::stdin().lock().take(MAX_EVENT_BYTES).read_to_end(&mut input).is_err() {
+        return Ok(());
+    }
+    let command: Option<String> = serde_json::from_slice::<serde_json::Value>(&input)
+        .ok()
+        .and_then(|event| {
+            event
+                .get("tool_input")
+                .and_then(|tool| tool.get("command"))
+                .and_then(|command| command.as_str())
+                .map(str::to_string)
+        });
+    if let Some(why) = command.as_deref().and_then(skill_lint::pipe_guard::refusal) {
+        eprintln!("{why}");
+        process::exit(2);
+    }
     Ok(())
 }
 

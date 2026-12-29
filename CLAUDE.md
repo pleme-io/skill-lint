@@ -383,3 +383,23 @@ from `why-not` (`not_deployed`, `dropped_by_budget`, `stale_deploy`, ...), else
 `outranked` (a higher candidate in the logged top 3), `lexical_gap` (score under
 500), else `unexplained` (the lexical match was strong and the model still did
 not invoke it).
+
+## `pipe-guard` — the lie-verdict lock
+
+A verification piped into a discarding filter cannot report its own verdict:
+the pipeline's exit code is the filter's, so `nix flake check | tail` says 0
+whatever happened — and a backgrounded task's notification wears that 0 as
+the verdict. Two red builds reported `exit code 0` on 2026-12-29
+(`nix/docs/knowledge/code/feedback_background_pipe_hides_red.md`).
+
+```
+skill-lint pipe-guard   # reads the PreToolUse Bash event on stdin
+```
+
+Exit 2 blocks the call with the reason; 0 allows it. Only a command that
+runs a verification (`nix flake check`, `nix build`, `cargo test`, `blue
+test`, …) AND pipes into `tail`/`head`/`wc` (single `|`, not `||`) is
+refused — reading a file through `tail` is fine. Fails open: unreadable
+input is allowed, because a guard that wedges on garbage is worse than one
+that misses. Wired as a `PreToolUse` hook on `Bash` in blackmatter-claude
+(`pipeGuard.enable`, on by default), beside `usage record`.
