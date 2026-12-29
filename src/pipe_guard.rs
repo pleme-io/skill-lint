@@ -50,8 +50,9 @@ const DISCARDING_FILTERS: &[&str] = &["tail", "head", "wc"];
 
 /// Does `command` pipe into a discarding filter? A single `|` (not `||`),
 /// optionally the both-streams `|&` form, the next word being the filter.
+/// Answers with the pipe's position, so the feeding stage can be isolated.
 #[must_use]
-pub fn discarding_filter(command: &str) -> Option<&'static str> {
+pub fn discarding_filter(command: &str) -> Option<(usize, &'static str)> {
     let bytes = command.as_bytes();
     for (at, _) in command.match_indices('|') {
         let before_ok = at == 0 || bytes[at - 1] != b'|';
@@ -70,7 +71,7 @@ pub fn discarding_filter(command: &str) -> Option<&'static str> {
                 let boundary = tail.is_empty()
                     || !tail.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
                 if boundary {
-                    return Some(filter);
+                    return Some((at, filter));
                 }
             }
         }
@@ -78,11 +79,32 @@ pub fn discarding_filter(command: &str) -> Option<&'static str> {
     None
 }
 
+/// The pipeline stage that feeds the pipe at `pipe_at`: everything before it,
+/// cut at the last flow operator (`||`, `&&`, `;`, an earlier `|`).
+///
+/// This is the scope rule: `nix build || echo failed | tail` pipes the
+/// FALLBACK into the filter, not the verification, and is allowed — the
+/// refusal must sit on the stage whose verdict the filter would discard.
+/// Redirects are not flow operators, so `nix flake check 2>&1 | tail` still
+/// feeds the check itself into the filter and is refused.
+#[must_use]
+fn feeding_stage(command: &str, pipe_at: usize) -> &str {
+    let left = &command[..pipe_at];
+    let mut cut = 0;
+    for op in ["||", "&&", ";", "|"] {
+        if let Some(at) = left.rfind(op) {
+            cut = cut.max(at + op.len());
+        }
+    }
+    &left[cut..]
+}
+
 /// The refusal for `command`, or `None` when the command may run.
 #[must_use]
 pub fn refusal(command: &str) -> Option<String> {
-    let head = VERIFICATION_HEADS.iter().find(|h| command.contains(*h))?;
-    let filter = discarding_filter(command)?;
+    let (at, filter) = discarding_filter(command)?;
+    let stage = feeding_stage(command, at);
+    let head = VERIFICATION_HEADS.iter().find(|h| stage.contains(*h))?;
     Some(format!(
         "a verification piped into {filter} throws away its own verdict: the pipeline's exit \
          code is the filter's, so a red build reports green — twice on 2026-12-29, once as a \
@@ -142,6 +164,18 @@ mod tests {
     #[test]
     fn an_or_fallback_is_not_a_pipe() {
         assert_eq!(refusal("nix build .#x || echo failed | tail -1"), None);
+    }
+
+    /// The scope rule from the other side: a verification joined BEFORE the
+    /// pipe still feeds the filter and is refused (`2>&1` is a redirect, not
+    /// a flow operator — receipt 1's exact shape).
+    #[test]
+    fn a_verification_after_a_join_still_feeds_the_filter() {
+        assert!(refusal("cd /repo && nix flake check 2>&1 | tail -40").is_some());
+        assert!(refusal("cargo test && cargo clippy | tail -3").is_some());
+        // The `&&` sibling of the fallback rule: piping the success message
+        // is not piping the verification.
+        assert_eq!(refusal("nix build .#x && echo done | tail -1"), None);
     }
 
     /// `|&` (both streams) is still a pipe into the filter.
