@@ -3,6 +3,7 @@ pub mod chain;
 pub mod chain_ledger;
 pub mod check;
 pub mod claudemd;
+pub mod docs_index;
 pub mod error;
 pub mod headless;
 pub mod markdown;

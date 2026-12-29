@@ -89,6 +89,14 @@ pub enum CheckKind {
     /// measured 2026-10-01. And a dangling `@path` is a silent no-op in Claude
     /// Code, so an import that loads nothing looks exactly like one that works.
     ClaudeMdChain,
+    /// Does a docs index that claims to list every page actually list it?
+    ///
+    /// The org docs index calls an unlisted page "a silent discovery hole":
+    /// a reader trusts the catalogue to answer what exists, and nothing
+    /// checked it. Structural — objective right answer, one-line fix — so it
+    /// is gateable. Mirrors [`Self::MapIntegrity`]'s missing/orphan pair for
+    /// pages instead of skills.
+    DocsIndex,
 }
 
 impl fmt::Display for CheckKind {
@@ -109,6 +117,7 @@ impl fmt::Display for CheckKind {
             Self::ClaudeMdFile => write!(f, "claudemd-file"),
             Self::WorkflowRun => write!(f, "workflow-run"),
             Self::ClaudeMdChain => write!(f, "claudemd-chain"),
+            Self::DocsIndex => write!(f, "docs-index"),
         }
     }
 }
@@ -157,6 +166,7 @@ impl FromStr for CheckKind {
             "claudemd-file" => Ok(Self::ClaudeMdFile),
             "workflow-run" => Ok(Self::WorkflowRun),
             "claudemd-chain" => Ok(Self::ClaudeMdChain),
+            "docs-index" => Ok(Self::DocsIndex),
             _ => Err(ParseCheckKindError(s.to_owned())),
         }
     }
@@ -229,6 +239,18 @@ pub enum LintError {
     /// operator needs to be told the flag AND that a directory is not a file.
     #[error("[{kind}] no workflow files were scanned (asked for: {searched}) — a run that lints zero workflows is a vacuous pass, not a success. Pass --file <PATH> once per workflow (e.g. --file .github/workflows/ci.yml); a directory is not a file.")]
     NoWorkflowsScanned { kind: CheckKind, searched: String },
+
+    /// The docs-index family. The org docs index calls an unlisted page "a
+    /// silent discovery hole" — these three make it loud. No baseline: every
+    /// failure is a one-line fix (add, fix or drop a row).
+    #[error("[{kind}] page '{page}' has no row in the docs index — a silent discovery hole. Add its row in the same commit that adds the page.")]
+    DocsIndexMissingRow { kind: CheckKind, page: String },
+
+    #[error("[{kind}] index row at line {line} links '{target}', which is not a page in the docs directory — a rename or deletion left the index lying. Fix or drop the row.")]
+    DocsIndexOrphanRow { kind: CheckKind, target: String, line: usize },
+
+    #[error("[{kind}] page '{page}' is indexed more than once (lines {lines:?}) — the index disagrees with itself about what exists. Keep one.")]
+    DocsIndexDuplicateRow { kind: CheckKind, page: String, lines: Vec<usize> },
 
     #[error("[{kind}] {file}:{line} step '{step}' runs {lines} lines of inline shell, over the {cap}-line glue allowance by {over}. Inline shell in a `run:` block does not look like a shell script — it looks like YAML with a long string in it, which is exactly why this class keeps landing. Move the logic into a typed tool (a `.tlisp` under tools/ run by pleme-io/actions/tatara-script, or a `nix run .#app`) and leave a one-line invocation here. Comments are not counted, so the WHY can stay. If this is known debt, record it with --write-baseline.")]
     InlineShellTooLong {
@@ -480,6 +502,9 @@ impl LintError {
             | Self::ChainWhyDangling { kind, .. }
             | Self::ChainRaisedWithoutWhy { kind, .. }
             | Self::ChainWaiverMalformed { kind, .. }
+            | Self::DocsIndexMissingRow { kind, .. }
+            | Self::DocsIndexOrphanRow { kind, .. }
+            | Self::DocsIndexDuplicateRow { kind, .. }
             | Self::MissingMapEntry { kind, .. }
             | Self::OrphanMapEntry { kind, .. }
             | Self::MissingFrontmatter { kind, .. }

@@ -178,6 +178,26 @@ enum Command {
         top: usize,
     },
 
+    /// Lint a docs index — the discovery-hole seal.
+    ///
+    /// An index that claims to list every page is a catalogue readers trust.
+    /// This fails a page with no row (the silent discovery hole), a row naming
+    /// a page that does not exist (a rename that left the index lying), and a
+    /// page indexed twice. Links outside the flat docs directory — parents,
+    /// subdirectories, URLs — are not this corpus's subject.
+    ///
+    /// Not baseline-debt shaped: every failure is a one-line fix, so the gate
+    /// ships red-on-red and the fix is the discovery.
+    DocsIndex {
+        /// The directory of pages. Every `*.md` directly inside it is a page.
+        #[arg(long)]
+        docs_dir: PathBuf,
+
+        /// The index file that claims to list them (e.g. `docs/README.md`).
+        #[arg(long)]
+        index_file: PathBuf,
+    },
+
     #[command(about = "Lint every skill tagged metadata.factory for a headless reader: router, no interactive-only step without an ask, mapped tools, references, evals")]
     Headless {
         #[arg(long)]
@@ -662,6 +682,10 @@ fn main() -> Result<()> {
             run_headless(&skills_dir, tool_map.as_deref(), min_tagged, json)
         }
 
+        Command::DocsIndex { docs_dir, index_file } => {
+            run_docs_index(&docs_dir, &index_file)
+        }
+
         Command::Export { skills_dir, tool_map, map_dir, set, min_tagged, out } => {
             run_export(&skills_dir, tool_map.as_deref(), &map_dir, &set, min_tagged, &out)
         }
@@ -1021,6 +1045,40 @@ fn print_usage_report(r: &skill_lint::usage::UsageReport) {
             println!("  ── the listing fits once everything above this line is dropped ──");
         }
     }
+}
+
+/// The `docs-index` subcommand.
+///
+/// Every subcommand body lives in its own `run_*` function and `main` only
+/// dispatches.
+fn run_docs_index(docs_dir: &std::path::Path, index_file: &std::path::Path) -> Result<()> {
+    let pages = skill_lint::docs_index::pages_in(docs_dir, index_file)?;
+    let index_content = std::fs::read_to_string(index_file)
+        .with_context(|| format!("reading index {}", index_file.display()))?;
+    let rows = skill_lint::docs_index::scan_rows(&index_content);
+
+    let report = skill_lint::docs_index::check(&pages, &rows, &docs_dir.display().to_string());
+
+    // Coverage first: what was scanned is stated before any verdict, so a
+    // green run over the wrong directory is visible rather than merely green.
+    println!("scanned {} page(s) in {}:", pages.len(), docs_dir.display());
+    println!("index {} holds {} page-shaped row(s)", index_file.display(), rows.len());
+
+    if report.is_ok() {
+        eprintln!(
+            "skill-lint docs-index: all checks passed ({} page(s), {} row(s))",
+            pages.len(),
+            rows.len()
+        );
+    } else {
+        eprintln!("\nskill-lint docs-index: {} error(s):", report.errors.len());
+        for err in &report.errors {
+            eprintln!("  - {err}");
+        }
+        process::exit(1);
+    }
+
+    Ok(())
 }
 
 /// The `claudemd` subcommand.

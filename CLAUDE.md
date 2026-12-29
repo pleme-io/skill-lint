@@ -127,6 +127,29 @@ can no longer exercise this**. The fixtures in
 there is; deleting them silently removes the only thing standing between this
 tool and the bug it was written to avoid repeating.
 
+## `docs-index` — the discovery-hole seal
+
+The org docs index calls an unlisted page *"a silent discovery hole"*: a
+catalogue readers trust, stated in prose, never checked — the `claudemd`
+story for discovery instead of size. Structural, so it is gateable:
+
+```
+skill-lint docs-index --docs-dir docs/pleme-io-docs --index-file docs/pleme-io-docs/README.md
+```
+
+- **Pages**: every `*.md` directly inside `--docs-dir`, except the index file
+  itself — a catalogue does not catalogue itself, and counting it would fail a
+  correct corpus on a self-referential technicality.
+- **Rows**: markdown links to a bare or `./` page name, in prose (a fenced
+  link is an example, not coverage). Links to parents, subdirectories, URLs
+  and anchors are not this corpus's subject and are ignored in both
+  directions — a refusal scoped to its fault.
+- **Fails**: a page with no row (missing), a row naming a page that does not
+  exist (orphan — a rename that left the index lying), a page indexed twice.
+  Zero pages found is an error, never a pass.
+- **Not baseline-debt shaped**: every failure is a one-line fix, so the gate
+  ships red-on-red and the fix is the discovery.
+
 ## `procedure` — skills stay thin orchestration
 
 A skill body is a token-cheap orchestration of typed program invocations
