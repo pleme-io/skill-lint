@@ -49,16 +49,20 @@ const VERIFICATION_HEADS: &[&str] = &[
 const DISCARDING_FILTERS: &[&str] = &["tail", "head", "wc"];
 
 /// Does `command` pipe into a discarding filter? A single `|` (not `||`),
-/// the next word being the filter.
+/// optionally the both-streams `|&` form, the next word being the filter.
 #[must_use]
 pub fn discarding_filter(command: &str) -> Option<&'static str> {
     let bytes = command.as_bytes();
     for (at, _) in command.match_indices('|') {
         let before_ok = at == 0 || bytes[at - 1] != b'|';
-        let after = at + 1;
+        let mut after = at + 1;
         let after_ok = after >= bytes.len() || bytes[after] != b'|';
         if !before_ok || !after_ok {
             continue;
+        }
+        // `|&` pipes both streams; the filter is the word after the `&`.
+        if after < bytes.len() && bytes[after] == b'&' {
+            after += 1;
         }
         let rest = command[after..].trim_start();
         for filter in DISCARDING_FILTERS {
