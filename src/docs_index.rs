@@ -54,7 +54,7 @@ pub struct IndexRow {
 }
 
 /// Everything one run yields.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 #[must_use]
 pub struct DocsIndexReport {
     /// Pages found in the docs directory, sorted — the coverage output.
