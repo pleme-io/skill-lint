@@ -97,6 +97,15 @@ pub enum CheckKind {
     /// is gateable. Mirrors [`Self::MapIntegrity`]'s missing/orphan pair for
     /// pages instead of skills.
     DocsIndex,
+    /// Does an authored artifact carry the metadata contract's frontmatter?
+    ///
+    /// The renderings standard's contract (the spec-first doctrine, §The
+    /// metadata contract, 2026-12-29): every authored artifact carries
+    /// `version`, `updated`, `kind` and optional `source`; renderings carry
+    /// none. Baseline-debt shaped like `claudemd`: a baselined file passes
+    /// untouched, a new file without frontmatter fails, the baseline only
+    /// shrinks.
+    Metadata,
 }
 
 impl fmt::Display for CheckKind {
@@ -118,6 +127,7 @@ impl fmt::Display for CheckKind {
             Self::WorkflowRun => write!(f, "workflow-run"),
             Self::ClaudeMdChain => write!(f, "claudemd-chain"),
             Self::DocsIndex => write!(f, "docs-index"),
+            Self::Metadata => write!(f, "metadata"),
         }
     }
 }
@@ -167,6 +177,7 @@ impl FromStr for CheckKind {
             "workflow-run" => Ok(Self::WorkflowRun),
             "claudemd-chain" => Ok(Self::ClaudeMdChain),
             "docs-index" => Ok(Self::DocsIndex),
+            "metadata" => Ok(Self::Metadata),
             _ => Err(ParseCheckKindError(s.to_owned())),
         }
     }
@@ -251,6 +262,12 @@ pub enum LintError {
 
     #[error("[{kind}] page '{page}' is indexed more than once (lines {lines:?}) — the index disagrees with itself about what exists. Keep one.")]
     DocsIndexDuplicateRow { kind: CheckKind, page: String, lines: Vec<usize> },
+
+    #[error("[{kind}] {file} carries no frontmatter and is not on the baseline — the metadata contract gives every authored artifact `version`, `updated`, `kind` (and `source`, when it renders from something). Add the block, or record the debt with --write-baseline.")]
+    MetadataMissing { kind: CheckKind, file: String },
+
+    #[error("[{kind}] {file}: {fault}")]
+    MetadataInvalid { kind: CheckKind, file: String, fault: String },
 
     #[error("[{kind}] {file}:{line} step '{step}' runs {lines} lines of inline shell, over the {cap}-line glue allowance by {over}. Inline shell in a `run:` block does not look like a shell script — it looks like YAML with a long string in it, which is exactly why this class keeps landing. Move the logic into a typed tool (a `.tlisp` under tools/ run by pleme-io/actions/tatara-script, or a `nix run .#app`) and leave a one-line invocation here. Comments are not counted, so the WHY can stay. If this is known debt, record it with --write-baseline.")]
     InlineShellTooLong {
@@ -505,6 +522,8 @@ impl LintError {
             | Self::DocsIndexMissingRow { kind, .. }
             | Self::DocsIndexOrphanRow { kind, .. }
             | Self::DocsIndexDuplicateRow { kind, .. }
+            | Self::MetadataMissing { kind, .. }
+            | Self::MetadataInvalid { kind, .. }
             | Self::MissingMapEntry { kind, .. }
             | Self::OrphanMapEntry { kind, .. }
             | Self::MissingFrontmatter { kind, .. }

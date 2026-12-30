@@ -403,3 +403,22 @@ refused — reading a file through `tail` is fine. Fails open: unreadable
 input is allowed, because a guard that wedges on garbage is worse than one
 that misses. Wired as a `PreToolUse` hook on `Bash` in blackmatter-claude
 (`pipeGuard.enable`, on by default), beside `usage record`.
+
+## `metadata` — the frontmatter contract, checked
+
+Every authored artifact carries YAML frontmatter — `version` (integer or
+semver), `updated` (ISO date of the last human-verified read), `kind` (the
+closed set: how-to, reference, explanation, tutorial, decision, receipt) and
+optional `source` (what it renders from) — and every rendering carries none:
+a generated file's lock is its metadata. The contract is closed; an unknown
+field is refused by name, so a typo cannot pass as documentation.
+
+```
+skill-lint metadata --file docs/a.md --file docs/b.md [--baseline FILE] [--write-baseline FILE]
+```
+
+Baseline-debt shaped exactly like `claudemd`: a baselined file passes
+untouched, a new file without frontmatter fails, the baseline only shrinks.
+Zero files is an error, never a pass. Doctrine: the renderings standard's
+metadata contract (the spec-first doctrine doc); the roadmap's rung-3
+machine until substrate's `checks.metadata` wires it per-repo.

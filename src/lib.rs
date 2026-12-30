@@ -8,6 +8,7 @@ pub mod error;
 pub mod headless;
 pub mod markdown;
 pub mod mcp;
+pub mod metadata;
 pub mod misses;
 pub mod pipe_guard;
 pub mod model;

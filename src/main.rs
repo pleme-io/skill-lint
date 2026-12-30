@@ -198,6 +198,29 @@ enum Command {
         index_file: PathBuf,
     },
 
+    /// Lint the metadata contract over authored documents — rung 3's
+    /// machine until substrate's `checks.metadata` wires it.
+    ///
+    /// Every authored artifact carries YAML frontmatter — `version`,
+    /// `updated`, `kind`, optional `source` — and every rendering carries
+    /// none (a generated file's lock is its metadata). Baseline-debt shaped
+    /// exactly like `claudemd`: a baselined file passes untouched, a new
+    /// file without frontmatter fails, the baseline only shrinks.
+    Metadata {
+        /// A document to lint. Repeat for each file. Zero files is an error,
+        /// never a pass.
+        #[arg(long = "file")]
+        files: Vec<PathBuf>,
+
+        /// Baseline of known debt (files recorded without frontmatter).
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+
+        /// Write the current debt to this path as a baseline, then exit 0.
+        #[arg(long)]
+        write_baseline: Option<PathBuf>,
+    },
+
     /// Refuse a Bash command that pipes a verification into a discarding
     /// filter — the lie-verdict lock.
     ///
@@ -698,6 +721,10 @@ fn main() -> Result<()> {
             run_docs_index(&docs_dir, &index_file)
         }
 
+        Command::Metadata { files, baseline, write_baseline } => {
+            run_metadata(&files, baseline.as_deref(), write_baseline.as_deref())
+        }
+
         Command::PipeGuard => run_pipe_guard(),
 
         Command::Export { skills_dir, tool_map, map_dir, set, min_tagged, out } => {
@@ -1118,6 +1145,81 @@ fn run_pipe_guard() -> Result<()> {
         eprintln!("{why}");
         process::exit(2);
     }
+    Ok(())
+}
+
+/// The `metadata` subcommand.
+///
+/// Every subcommand body lives in its own `run_*` function and `main` only
+/// dispatches. Coverage is part of the gate: zero files is an error, and
+/// which files were scanned is an output.
+fn run_metadata(
+    files: &[PathBuf],
+    baseline: Option<&std::path::Path>,
+    write_baseline: Option<&std::path::Path>,
+) -> Result<()> {
+    use skill_lint::metadata::{Baseline, doc_key};
+
+    if files.is_empty() {
+        eprintln!("skill-lint metadata: no files given — a run that lints zero documents is a vacuous pass, not a success. Pass --file once per document.");
+        process::exit(1);
+    }
+    let known = match baseline {
+        Some(path) => Baseline::load(path)?,
+        None => Baseline::default(),
+    };
+
+    let mut errors = Vec::new();
+    let mut debt = Vec::new();
+    println!("scanned {} file(s):", files.len());
+    for file in files {
+        let text = std::fs::read_to_string(file)
+            .with_context(|| format!("reading {}", file.display()))?;
+        let key = doc_key(file);
+        let found = skill_lint::metadata::frontmatter(&text);
+        match &found {
+            Some(Ok(fm)) => println!("  {key:<44} v{}  {}  {}", fm.version, fm.updated, fm.kind),
+            Some(Err(faults)) => {
+                println!("  {key:<44} INVALID ({} fault(s))", faults.len());
+                errors.extend(skill_lint::metadata::check(&text, &key, &known));
+            }
+            None => {
+                println!("  {key:<44} (no frontmatter)");
+                if !known.files.contains_key(&key) {
+                    errors.extend(skill_lint::metadata::check(&text, &key, &known));
+                }
+                debt.push(key);
+            }
+        }
+    }
+
+    if let Some(path) = write_baseline {
+        let text = Baseline::render(&debt);
+        std::fs::write(path, &text)
+            .with_context(|| format!("writing baseline {}", path.display()))?;
+        println!(
+            "\nwrote baseline {} ({} file(s) without frontmatter)",
+            path.display(),
+            debt.len()
+        );
+        return Ok(());
+    }
+
+    if errors.is_empty() {
+        eprintln!(
+            "skill-lint metadata: all checks passed ({} file(s), {}/{} frontmattered)",
+            files.len(),
+            files.len() - debt.len(),
+            files.len()
+        );
+    } else {
+        eprintln!("\nskill-lint metadata: {} error(s):", errors.len());
+        for err in &errors {
+            eprintln!("  - {err}");
+        }
+        process::exit(1);
+    }
+
     Ok(())
 }
 
