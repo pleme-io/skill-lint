@@ -116,7 +116,16 @@ pub fn frontmatter(text: &str) -> Option<Result<Frontmatter, Vec<String>>> {
         Err(e) => return Some(Err(vec![format!("frontmatter is not YAML: {e}")])),
     };
     let mut faults = Vec::new();
-    let get = |k: &str| value.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    // YAML types a bare `version: 2` as a number and a bare flag as a bool;
+    // the contract speaks scalar, so every scalar form reads.
+    let get = |k: &str| {
+        value.get(k).and_then(|v| match v {
+            serde_yaml_ng::Value::String(s) => Some(s.clone()),
+            serde_yaml_ng::Value::Number(n) => Some(n.to_string()),
+            serde_yaml_ng::Value::Bool(b) => Some(b.to_string()),
+            _ => None,
+        })
+    };
 
     if value.get("generated").is_some() {
         faults.push("`generated` is forbidden: a rendering carries no frontmatter; its lock is its metadata".to_string());
