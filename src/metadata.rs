@@ -120,7 +120,10 @@ pub fn frontmatter(text: &str) -> Option<Result<Frontmatter, Vec<String>>> {
         faults.push("`generated` is forbidden: a rendering carries no frontmatter; its lock is its metadata".to_string());
     }
     let version = match get("version") {
-        None => faults.push("`version` is missing (integer or semver, the artifact's own)".to_string()),
+        None => {
+            faults.push("`version` is missing (integer or semver, the artifact's own)".to_string());
+            None
+        }
         Some(v) if valid_version(&v) => Some(v),
         Some(v) => {
             faults.push(format!("`version` `{v}` is neither an integer nor semver"));
@@ -128,7 +131,10 @@ pub fn frontmatter(text: &str) -> Option<Result<Frontmatter, Vec<String>>> {
         }
     };
     let updated = match get("updated") {
-        None => faults.push("`updated` is missing (ISO date of the last human-verified read)".to_string()),
+        None => {
+            faults.push("`updated` is missing (ISO date of the last human-verified read)".to_string());
+            None
+        }
         Some(d) if valid_date(&d) => Some(d),
         Some(d) => {
             faults.push(format!("`updated` `{d}` is not an ISO YYYY-MM-DD date"));
@@ -136,7 +142,10 @@ pub fn frontmatter(text: &str) -> Option<Result<Frontmatter, Vec<String>>> {
         }
     };
     let kind = match get("kind") {
-        None => faults.push(format!("`kind` is missing (one of: {})", KINDS.join(", "))),
+        None => {
+            faults.push(format!("`kind` is missing (one of: {})", KINDS.join(", ")));
+            None
+        }
         Some(k) if KINDS.contains(&k.as_str()) => Some(k),
         Some(k) => {
             faults.push(format!("`kind` `{k}` is not one of: {}", KINDS.join(", ")));
@@ -171,11 +180,11 @@ fn valid_version(v: &str) -> bool {
 fn valid_date(d: &str) -> bool {
     let bytes = d.as_bytes();
     bytes.len() == 10
-        && bytes[0..4].iter().all(u8::is_ascii_digit)
+        && bytes[0..4].iter().all(|b| b.is_ascii_digit())
         && bytes[4] == b'-'
-        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[5..7].iter().all(|b| b.is_ascii_digit())
         && bytes[7] == b'-'
-        && bytes[8..10].iter().all(u8::is_ascii_digit)
+        && bytes[8..10].iter().all(|b| b.is_ascii_digit())
         && d[5..7].parse::<u8>().is_ok_and(|m| (1..=12).contains(&m))
         && d[8..10].parse::<u8>().is_ok_and(|d| (1..=31).contains(&d))
 }
