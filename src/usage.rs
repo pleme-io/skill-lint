@@ -625,6 +625,7 @@ pub fn report(input: &ReportInput<'_>) -> anyhow::Result<UsageReport> {
     let mut cumulative = 0;
     let drop_order: Vec<DropEntry> = order
         .iter()
+        .filter(|(e, _, _)| e.listed())
         .map(|(e, uses, seen)| {
             cumulative += e.listing_chars;
             DropEntry {

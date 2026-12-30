@@ -132,7 +132,8 @@ impl SkillDoc {
     pub fn model_invocable(&self) -> bool { !self.flags.disable_model_invocation }
 }
 
-fn flags_of(content: &str) -> Flags {
+#[must_use]
+pub fn flags_of(content: &str) -> Flags {
     let trimmed = content.trim_start();
     let Some(rest) = trimmed.strip_prefix("---") else { return Flags::default() };
     let Some(end) = rest.find("\n---") else { return Flags::default() };

@@ -23,7 +23,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::model;
+use crate::{model, route};
 
 /// Platform default for `skillListingMaxDescChars` — the per-entry cap.
 pub const DEFAULT_MAX_DESC_CHARS: usize = 1536;
@@ -56,10 +56,17 @@ pub struct Entry {
     /// Folded description length in characters.
     pub desc_chars: usize,
     /// What this entry costs the listing: name + description + separators.
+    /// Zero for a skill only a typed `/name` runs: the platform never lists it.
     pub listing_chars: usize,
     /// Characters past the per-entry cap that the platform silently discards.
     pub truncated_chars: usize,
     pub body_bytes: usize,
+}
+
+impl Entry {
+    /// Whether the model is offered this skill at all.
+    #[must_use]
+    pub fn listed(&self) -> bool { self.listing_chars > 0 }
 }
 
 /// Why a `SKILL.md` under a scanned home did not contribute a described entry.
@@ -222,7 +229,11 @@ pub fn compute(
             by_name.insert(
                 name.clone(),
                 Entry {
-                    listing_chars: counted + name.chars().count() + 4,
+                    listing_chars: if route::flags_of(&content).disable_model_invocation {
+                        0
+                    } else {
+                        counted + name.chars().count() + 4
+                    },
                     name,
                     home: home.display().to_string(),
                     desc_chars,
@@ -326,6 +337,24 @@ mod tests {
         assert_eq!(over, ["c", "b"]);
         assert!(r.over_body_cap(12_001).is_empty());
         assert_eq!(r.largest_body().map(|e| e.name.as_str()), Some("c"));
+    }
+
+    #[test]
+    fn a_skill_only_a_typed_name_runs_costs_the_listing_nothing_and_keeps_its_body_cap() {
+        let home = tempfile::TempDir::new().unwrap();
+        for (name, flag) in [("live", ""), ("retired", "disable-model-invocation: true\n")] {
+            let text = format!("---\nname: {name}\ndescription: counted\n{flag}---\n\n# Body\n");
+            std::fs::create_dir_all(home.path().join(name)).unwrap();
+            std::fs::write(home.path().join(name).join("SKILL.md"), text).unwrap();
+        }
+
+        let r = compute(&[home.path().to_path_buf()], 100_000, DEFAULT_MAX_DESC_CHARS).unwrap();
+
+        assert_eq!(r.entries.len(), 2);
+        assert_eq!(r.total_listing_chars, "live".len() + "counted".len() + 4);
+        let listed: Vec<&str> = r.entries.iter().filter(|e| e.listed()).map(|e| e.name.as_str()).collect();
+        assert_eq!(listed, ["live"]);
+        assert_eq!(r.over_body_cap(10).len(), 2);
     }
 
     #[test]

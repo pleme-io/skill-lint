@@ -1375,6 +1375,7 @@ fn run_budget(args: BudgetArgs) -> Result<()> {
         println!("  {h}");
     }
     println!("\nskills:            {}", report.entries.len());
+    println!("listed:            {}", report.entries.iter().filter(|e| e.listed()).count());
     println!("listing chars:     {}", report.total_listing_chars);
     println!("budget chars:      {}  (estimated from a {window_tokens}-token window at {budget_fraction}; chars/token is approximate)", report.budget_chars);
 
