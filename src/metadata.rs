@@ -111,7 +111,7 @@ pub fn frontmatter(text: &str) -> Option<Result<Frontmatter, Vec<String>>> {
     let block = &rest[..end];
     let value: serde_yaml_ng::Value = match serde_yaml_ng::from_str(block) {
         Ok(v) => v,
-        Err(e) => return Some(Err(vec![format!("frontmatter is not YAML: {e}")]))],
+        Err(e) => return Some(Err(vec![format!("frontmatter is not YAML: {e}")])),
     };
     let mut faults = Vec::new();
     let get = |k: &str| value.get(k).and_then(|v| v.as_str()).map(str::to_string);
