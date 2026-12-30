@@ -83,7 +83,10 @@ impl Baseline {
              # the baseline only shrinks. Regenerate with --write-baseline.\n",
         );
         for key in keys {
-            out.push_str(&format!("file: {key}\n"));
+            // The ratchet grammar is `kind: key size`; metadata debt has no
+            // size to ratchet, so the column is a constant — present because
+            // one grammar beats two near-identical ones.
+            out.push_str(&format!("file: {key} 0\n"));
         }
         out
     }
@@ -236,10 +239,11 @@ mod tests {
         assert!(errs[0].to_string().contains("no frontmatter"), "{}", errs[0]);
     }
 
-    /// A baselined file passes untouched; the baseline only shrinks.
+    /// A baselined file passes untouched; the baseline only shrinks. The
+    /// fixture is what `render` writes, so the round-trip is proven.
     #[test]
     fn a_baselined_file_passes() {
-        let b = Baseline::parse("# c\nfile: docs/old.md\n");
+        let b = Baseline::parse(&Baseline::render(&["docs/old.md".to_string()]));
         assert!(check("# Old\n", "docs/old.md", &b).is_empty());
     }
 
