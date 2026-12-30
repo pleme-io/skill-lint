@@ -94,7 +94,9 @@ impl Baseline {
 pub fn doc_key(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     match path.parent().and_then(Path::file_name) {
-        Some(parent) if !parent.is_empty() => format!("{parent}/{name}"),
+        Some(parent) if !parent.is_empty() => {
+            format!("{}/{name}", parent.to_string_lossy())
+        }
         _ => name,
     }
 }
