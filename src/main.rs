@@ -301,6 +301,20 @@ enum Command {
         min_bytes: usize,
     },
 
+    /// Compare the skills each body names with the edges of the skill map, and
+    /// refuse a skill that nothing links to and that links to nothing.
+    Links {
+        #[arg(long, required = true)]
+        skills_dir: Vec<PathBuf>,
+
+        #[arg(long, required = true)]
+        map_dir: Vec<PathBuf>,
+
+        /// Add the missing edges to the map files.
+        #[arg(long)]
+        write: bool,
+    },
+
     /// Lint GitHub Actions workflows for inline shell — the no-shell seal.
     ///
     /// The fleet PRIME DIRECTIVE allows ~3 lines of inline glue and no more. The
@@ -742,6 +756,7 @@ fn main() -> Result<()> {
         }
 
         Command::Repeats { skills_dir, min_bytes } => run_repeats(&skills_dir, min_bytes),
+        Command::Links { skills_dir, map_dir, write } => run_links(&skills_dir, &map_dir, write),
         Command::Procedure { skills_dir, max_shell_lines, max_steps, soft_body_bytes, baseline, write_baseline, tighten } => run_procedure(
             &skills_dir,
             skill_lint::procedure::ProcedureConfig { max_shell_lines, max_steps, soft_body_bytes },
@@ -1605,6 +1620,32 @@ fn run_repeats(homes: &[PathBuf], min_bytes: usize) -> Result<()> {
         eprintln!("skill-lint repeats: {} error(s):", report.repeats.len());
         for repeat in &report.repeats {
             eprintln!("  - {}", repeat.message());
+        }
+    }
+    process::exit(1);
+}
+
+fn run_links(homes: &[PathBuf], map_dirs: &[PathBuf], write: bool) -> Result<()> {
+    let scan = || -> Result<skill_lint::edges::Report> {
+        skill_lint::edges::scan(homes, &skill_lint::headless::load_map_dirs(map_dirs)?).context("reading the links")
+    };
+    let mut report = scan()?;
+    if write && !report.missing.is_empty() {
+        let left = skill_lint::edges::write(map_dirs, &report.missing)?;
+        eprintln!("skill-lint links: {} edge(s) added to the map", report.missing.len() - left.len());
+        report = scan()?;
+    }
+    if report.is_ok() {
+        eprintln!("skill-lint links: all checks passed ({} skills)", report.skills);
+        return Ok(());
+    }
+    if report.skills == 0 {
+        eprintln!("skill-lint links: no SKILL.md found under {} home(s): a vacuous pass is a failure", homes.len());
+    } else {
+        let messages = report.messages();
+        eprintln!("skill-lint links: {} error(s), {} missing edge(s):", messages.len(), report.missing.len());
+        for message in messages {
+            eprintln!("  - {message}");
         }
     }
     process::exit(1);

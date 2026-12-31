@@ -1299,3 +1299,33 @@ fn repeats_refuses_shared_text_and_passes_once_it_has_one_home() {
     fs::write(&guest, text.replace(rule, "The rule: `owner`.")).unwrap();
     run().success();
 }
+
+#[test]
+fn links_refuses_a_name_the_map_does_not_hold_and_writes_the_edge() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("skills");
+    let map = tmp.path().join("map");
+    fs::create_dir_all(&map).unwrap();
+    for name in ["first-one", "next-one"] {
+        valid_skill(&home, name);
+    }
+    let entry = |name: &str| format!("{name}:\n  description: A\n  domain: d\n  repo: test\n  references: []\n");
+    fs::write(map.join("d.yaml"), entry("first-one") + &entry("next-one")).unwrap();
+    let run = |write: bool| {
+        let mut cmd = Command::cargo_bin("skill-lint").unwrap();
+        cmd.args(["links", "--skills-dir", home.to_str().unwrap(), "--map-dir", map.to_str().unwrap()]);
+        if write {
+            cmd.arg("--write");
+        }
+        cmd.assert()
+    };
+    run(false).failure().stderr(predicate::str::contains("first-one: no skill names it"));
+
+    let body = home.join("first-one/SKILL.md");
+    let text = fs::read_to_string(&body).unwrap();
+    fs::write(&body, format!("{text}\nThen `next-one`.\n")).unwrap();
+    run(false).failure().stderr(predicate::str::contains("first-one: its body names next-one"));
+    run(true).success().stderr(predicate::str::contains("1 edge(s) added"));
+    run(false).success();
+    assert!(fs::read_to_string(map.join("d.yaml")).unwrap().contains("references: [next-one]"));
+}
