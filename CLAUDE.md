@@ -170,6 +170,19 @@ Baselined with the shared ratchet (`shell: <skill> <lines>`,
 skills scanned fails. The fleet baseline is `nix/parts/skill-procedure.baseline`,
 run by the nix repo's `context-budget` check.
 
+## `repeats` — one home per fact
+
+```
+skill-lint repeats --skills-dir <home>... [--min-bytes 140]
+```
+
+Skills are reused by link, like code. A prose paragraph of 140 bytes or more
+that stands in two skills fails, with both places named: keep it in the skill
+that owns the subject and name that skill in the other. Line wrapping does not
+hide a copy. Fenced templates, front matter, `references/archive/` and a
+paragraph repeated inside one skill are not findings; zero skills scanned
+fails. There is no baseline: the fleet stood at zero when the check landed.
+
 ## `chain` — what one session actually loads
 
 `claudemd` measures one file. Claude Code never loads one file: a session

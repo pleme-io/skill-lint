@@ -291,6 +291,16 @@ enum Command {
         tighten: Option<PathBuf>,
     },
 
+    /// Refuse a paragraph that stands in more than one skill: it lives in the
+    /// skill that owns the subject, and the others name that skill.
+    Repeats {
+        #[arg(long, required = true)]
+        skills_dir: Vec<PathBuf>,
+
+        #[arg(long, default_value_t = skill_lint::repeats::DEFAULT_MIN_BYTES)]
+        min_bytes: usize,
+    },
+
     /// Lint GitHub Actions workflows for inline shell — the no-shell seal.
     ///
     /// The fleet PRIME DIRECTIVE allows ~3 lines of inline glue and no more. The
@@ -731,6 +741,7 @@ fn main() -> Result<()> {
             run_export(&skills_dir, tool_map.as_deref(), &map_dir, &set, min_tagged, &out)
         }
 
+        Command::Repeats { skills_dir, min_bytes } => run_repeats(&skills_dir, min_bytes),
         Command::Procedure { skills_dir, max_shell_lines, max_steps, soft_body_bytes, baseline, write_baseline, tighten } => run_procedure(
             &skills_dir,
             skill_lint::procedure::ProcedureConfig { max_shell_lines, max_steps, soft_body_bytes },
@@ -1580,6 +1591,23 @@ fn run_export(
     let index = skill_lint::headless::export(&report, &tools, map.as_ref(), set, out)?;
     println!("exported {} skill(s) to {}", index.skills.len(), out.display());
     Ok(())
+}
+
+fn run_repeats(homes: &[PathBuf], min_bytes: usize) -> Result<()> {
+    let report = skill_lint::repeats::scan(homes, min_bytes).context("scanning skills")?;
+    if report.is_ok() {
+        eprintln!("skill-lint repeats: all checks passed ({} skills)", report.skills);
+        return Ok(());
+    }
+    if report.skills == 0 {
+        eprintln!("skill-lint repeats: no SKILL.md found under {} home(s): a vacuous pass is a failure", homes.len());
+    } else {
+        eprintln!("skill-lint repeats: {} error(s):", report.repeats.len());
+        for repeat in &report.repeats {
+            eprintln!("  - {}", repeat.message());
+        }
+    }
+    process::exit(1);
 }
 
 fn run_procedure(

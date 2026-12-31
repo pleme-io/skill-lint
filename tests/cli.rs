@@ -1277,3 +1277,25 @@ fn procedure_soft_body_line_fails_growth_and_banks_shrinks() {
         .assert()
         .success();
 }
+
+#[test]
+fn repeats_refuses_shared_text_and_passes_once_it_has_one_home() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("skills");
+    let rule = "One rule, kept in full by the skill that owns its subject, while every other skill names that skill and says when a reader should go there to read it.";
+    for name in ["owner", "guest"] {
+        valid_skill(&home, name);
+        let skill = home.join(name).join("SKILL.md");
+        let text = fs::read_to_string(&skill).unwrap();
+        fs::write(&skill, format!("{text}\n{rule}\n")).unwrap();
+    }
+    let run = || Command::cargo_bin("skill-lint").unwrap().args(["repeats", "--skills-dir", home.to_str().unwrap()]).assert();
+    run()
+        .failure()
+        .stderr(predicate::str::contains("owner/SKILL.md:").and(predicate::str::contains("guest/SKILL.md:")));
+
+    let guest = home.join("guest/SKILL.md");
+    let text = fs::read_to_string(&guest).unwrap();
+    fs::write(&guest, text.replace(rule, "The rule: `owner`.")).unwrap();
+    run().success();
+}

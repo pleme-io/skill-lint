@@ -13,6 +13,7 @@ pub mod misses;
 pub mod pipe_guard;
 pub mod model;
 pub mod procedure;
+pub mod repeats;
 pub mod route;
 pub mod ratchet;
 pub mod sessions;
